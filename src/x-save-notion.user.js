@@ -355,21 +355,41 @@ function notionCreatePage(properties, children) {
 
 /**
  * children が 1 リクエストの上限 (100 ブロック) を超えてもよいページ作成。
- * 追記に失敗した場合は、途中まで作成したページをゴミ箱に移してからエラーを投げる。
+ * 分割する場合、ID プロパティは全ブロックの追記後に設定する。保存済みの判定は ID の有無で行うため、
+ * 途中で失敗したりタブが閉じられたりしても、不完全なページが保存済みとして扱われることはない。
  */
 async function notionCreatePageWithBlocks(properties, blocks) {
   const [first, ...rest] = chunkArray(blocks, NOTION_MAX_CHILDREN);
-  const page = await notionCreatePage(properties, first);
+  if (!rest.length) return notionCreatePage(properties, first);
+
+  const { ID, ...others } = properties;
+  const page = await notionCreatePage(others, first);
   try {
     for (const children of rest)
       await gmFetch('PATCH', `/blocks/${page.id}/children`, { children });
+    await gmFetch('PATCH', `/pages/${page.id}`, { properties: { ID } });
   } catch (err) {
-    await gmFetch('PATCH', `/pages/${page.id}`, { in_trash: true }).catch((e) =>
-      log.warn('Failed to trash incomplete page:', page.url, e),
-    );
+    await trashIncompletePage(page);
     throw err;
   }
   return page;
+}
+
+/** 作成途中のページをゴミ箱に移す。1 回再試行し、それでも失敗したら残っていることを知らせる。 */
+async function trashIncompletePage(page) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) await sleep(2000);
+    try {
+      await gmFetch('PATCH', `/pages/${page.id}`, { in_trash: true });
+      return;
+    } catch (err) {
+      log.warn('Failed to trash incomplete page:', page.url, err);
+    }
+  }
+  showToast(
+    '保存に失敗し、途中まで作成したページが Notion に残っています。手動で削除してください。',
+    'error',
+  );
 }
 
 function makeGmHandlers(resolve, reject) {
@@ -506,7 +526,10 @@ function extractDatetime(article) {
   return /^\d+$/.test(id ?? '') ? datetimeFromPostId(id) : null;
 }
 
+/** ID に時刻が含まれない 2010 年 11 月より前のポスト（連番の ID）では null を返す。 */
 function datetimeFromPostId(id) {
+  const FIRST_SNOWFLAKE_ID = 29700859247n;
+  if (BigInt(id) < FIRST_SNOWFLAKE_ID) return null;
   const TWITTER_EPOCH_MS = 1288834974657n;
   return new Date(Number((BigInt(id) >> 22n) + TWITTER_EPOCH_MS)).toISOString();
 }
@@ -584,6 +607,28 @@ function extractBody(article) {
   const els = outerOnly(article, POST_TEXT_SELECTOR);
   if (!els.length) return '';
   return walkTweetText(els[0]);
+}
+
+/** 省略された本文を展開する「さらに表示」を返す。省略されていなければ null。 */
+function findExpandControl(article) {
+  return (
+    outerOnly(article, '[data-testid="tweet-text-show-more-link"]')[0] ??
+    outerOnly(article, POST_TEXT_SELECTOR)[0]?.querySelector('button') ??
+    null
+  );
+}
+
+/** 本文が省略されていれば展開する。全文を表示できた場合に true を返す。 */
+async function expandPostText(article) {
+  const control = findExpandControl(article);
+  if (!control) return true;
+  if (control.nodeName !== 'BUTTON') return false; // リンクの場合は画面遷移してしまう
+  control.click();
+  for (let i = 0; i < 30; i++) {
+    await sleep(100);
+    if (!findExpandControl(article)) return true;
+  }
+  return false;
 }
 
 /** pbs.twimg.com の画像 URL の name= パラメータを orig（最高画質）に置き換える。 */
@@ -932,6 +977,23 @@ function scrapeArticle(article) {
     imageUrls: extractImages(article),
     quotedPost: extractQuotedPost(article),
   };
+}
+
+/**
+ * 保存できる中身がないかどうか。カバー画像のない記事カードや、描画途中のポストが該当する。
+ * 動画だけ・引用だけのポストは URL を残す意味があるため対象外。
+ */
+function isEmptyPost(article, postData) {
+  return !(
+    postData.articleItems ||
+    postData.body.trim() ||
+    postData.imageUrls.length ||
+    postData.cardUrls.length ||
+    postData.quotedPost ||
+    article.querySelector(
+      `video, [data-testid="videoPlayer"], img[src*="_thumb/"], ${QUOTE_FRAME_SELECTOR}, div[role="link"]:has([data-testid="User-Name"])`,
+    )
+  );
 }
 
 // ============================================================
@@ -1336,13 +1398,30 @@ async function handleSaveClick(article, button) {
     return;
   }
 
+  setButtonState(button, 'saving');
+  if (!(await expandPostText(article))) {
+    showToast(
+      '本文が省略されています。「さらに表示」で全文を表示してから保存してください。',
+      'warn',
+    );
+    setButtonState(button, 'pending');
+    return;
+  }
+
   const postData = scrapeArticle(article);
   if (!postData) {
     setButtonState(button, 'error');
     return;
   }
+  if (isEmptyPost(article, postData)) {
+    showToast(
+      '保存できる内容が見つかりません。記事の場合は詳細画面で保存してください。',
+      'warn',
+    );
+    setButtonState(button, 'pending');
+    return;
+  }
 
-  setButtonState(button, 'saving');
   try {
     const { fileObjects, hasFallback } = await uploadImages(postData.imageUrls);
     postData.body = await resolveTcoUrlsInText(postData.body);
