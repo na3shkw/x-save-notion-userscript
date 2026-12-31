@@ -2,5 +2,6 @@
 	vPrefix = true
 	releaseBranch = main
 	versionFile = package.json,src/x-save-notion.user.js
+	postVersionCommand = npm install --package-lock-only --ignore-scripts
 	changelog = true
 	release = draft
