@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.3.0](https://github.com/na3shkw/x-save-notion-userscript/compare/v0.2.0...v0.3.0) - 2026-12-31
+
+### New Features 🎉
+- 記事の保存と保存先ページを開く機能を追加し、X の新画面に対応 by @na3shkw in https://github.com/na3shkw/x-save-notion-userscript/pull/7
+### Other Changes
+- GitHub Actions の workflow lockfile を導入 by @na3shkw in https://github.com/na3shkw/x-save-notion-userscript/pull/4
+- リリース時に package-lock.json のバージョンも更新する by @na3shkw in https://github.com/na3shkw/x-save-notion-userscript/pull/8
+- package-lock.json のバージョンだけを更新するコマンドに変更 by @na3shkw in https://github.com/na3shkw/x-save-notion-userscript/pull/9
+
 ## [v0.2.0](https://github.com/na3shkw/x-save-notion-userscript/compare/v0.1.0...v0.2.0) - 2026-05-07
 ### Other Changes
 - 保存機能の強化と Notion API 2025-09-03 対応 by @na3shkw in https://github.com/na3shkw/x-save-notion-userscript/pull/2
